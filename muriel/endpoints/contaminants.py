@@ -1,33 +1,43 @@
 """Convenience functions for common contaminant queries.
 
-Each feed returns EVERY matching record unless ``limit`` is given: the SDK
-follows the API's cursor 1,000 records at a time. Nationwide feeds can be
-large -- narrow them (era, detections_only, min_concentration, geocoded_only)
-or pass a limit. ``get_latest`` is the exception: it returns the newest
-``limit`` results (default 10), since "all" would be the whole store.
+Each feed makes ONE request: up to 10,000 of the newest matching records
+(``limit``, default 10,000) for 1 credit. It returns a ``Page`` -- a list of
+records with ``has_more`` and ``next_cursor`` -- so a bigger pull is a loop,
+one credit a page::
+
+    page = get_lead()
+    while page.has_more:
+        page = page.next()
+
+Narrow a feed (era, detections_only, min_concentration, geocoded_only) to get
+what you need in fewer pages. ``get_latest`` returns the newest ``limit``
+results (default 10) across every contaminant and has no next page.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import Dict, Any, Optional
 
 from ..client import MurielClient
-from ..paging import check_limit, fetch_pages
+from ..paging import MAX_RECORDS, Page, check_limit, fetch_page, pageable
+from ..utils import extract_records
 
 
 def get_latest(
     limit: int = 10,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+) -> Page:
     """
     Get the most recent water quality test results globally.
 
     Args:
-        limit: Number of results to return (default: 10, max: 1000)
+        limit: Number of results to return (default: 10, max: 10,000). One
+            request, 1 credit.
         api_key: Your Muriel API key
         base_url: Override base API URL
 
     Returns:
-        List of most recent water quality records
+        A Page (a list) of the newest records. There is no next page: ask a
+        feed (get_lead, get_pfas, ...) to page through one contaminant.
 
     Example:
         >>> records = get_latest(limit=50, api_key='YOUR_API_KEY')
@@ -37,25 +47,28 @@ def get_latest(
         client_kwargs["base_url"] = base_url
 
     with MurielClient(**client_kwargs) as client:
-        response = client.get("/api/v1/records/latest", params={"limit": limit})
-        return response.get("records", [])
+        response = client.get("/api/v1/records/latest",
+                              params={"limit": check_limit(limit)})
+        return Page(extract_records(response))
 
 
+@pageable
 def get_lead(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     geocoded_only: bool = False,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get lead test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration (e.g., 0.015 for EPA action level)
         geocoded_only: Only return records with coordinates
@@ -63,9 +76,10 @@ def get_lead(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of lead test records
+        A Page (a list) of lead test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get lead above EPA action level (15 ppb = 0.015 mg/L)
@@ -86,11 +100,12 @@ def get_lead(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/lead", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/lead", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_pfas(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     result_analyte_name: Optional[str] = None,
@@ -98,13 +113,14 @@ def get_pfas(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get PFAS (forever chemicals) test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration in mg/L (4 ppt is 0.000004)
         result_analyte_name: Filter by specific PFAS (e.g., 'PERFLUOROCTANOIC ACID (PFOA)')
@@ -113,9 +129,10 @@ def get_pfas(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of PFAS test records
+        A Page (a list) of PFAS test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # PFAS at or above 4 ppt (0.004 ug/L = 0.000004 mg/L)
@@ -141,32 +158,35 @@ def get_pfas(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/pfas", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/pfas", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_coliform(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     presence_indicator: Optional[str] = None,
     geocoded_only: bool = False,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get coliform (TCR) and E. coli test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         presence_indicator: Filter by presence ('P' = detected, 'A' = not detected)
         geocoded_only: Only return records with coordinates
         api_key: Your Muriel API key
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of coliform and E. coli test records
+        A Page (a list) of coliform and E. coli test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get all coliform tests
@@ -188,24 +208,26 @@ def get_coliform(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/coliform", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/coliform", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_nitrate(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     geocoded_only: bool = False,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get nitrate and nitrate-nitrite test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration (e.g., 10 for EPA MCL)
         geocoded_only: Only return records with coordinates
@@ -213,9 +235,10 @@ def get_nitrate(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of nitrate test records
+        A Page (a list) of nitrate test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get nitrate above EPA MCL (10 mg/L)
@@ -236,11 +259,12 @@ def get_nitrate(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/nitrate", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/nitrate", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_dbps(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     result_analyte_name: Optional[str] = None,
@@ -248,13 +272,14 @@ def get_dbps(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get disinfection by-products (DBPs) test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration
         result_analyte_name: Filter by specific DBP (e.g., 'TTHM', 'HAA5')
@@ -263,9 +288,10 @@ def get_dbps(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of DBP test records
+        A Page (a list) of DBP test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get all DBP tests
@@ -291,24 +317,26 @@ def get_dbps(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/dbps", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/dbps", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_arsenic(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     geocoded_only: bool = False,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get arsenic test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration (e.g., 0.010 for EPA MCL)
         geocoded_only: Only return records with coordinates
@@ -316,9 +344,10 @@ def get_arsenic(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of arsenic test records
+        A Page (a list) of arsenic test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get arsenic above EPA MCL (10 ppb = 0.010 mg/L)
@@ -339,24 +368,26 @@ def get_arsenic(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/arsenic", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/arsenic", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_manganese(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     geocoded_only: bool = False,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get manganese test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration (e.g., 0.05 for EPA secondary MCL)
         geocoded_only: Only return records with coordinates
@@ -364,9 +395,10 @@ def get_manganese(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of manganese test records
+        A Page (a list) of manganese test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get manganese above EPA secondary MCL (0.05 mg/L)
@@ -387,11 +419,12 @@ def get_manganese(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/manganese", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/manganese", params, check_limit(limit), cursor)
 
 
+@pageable
 def get_vocs(
-    limit: Optional[int] = None,
+    limit: Optional[int] = MAX_RECORDS,
     detections_only: bool = False,
     min_concentration: Optional[float] = None,
     result_analyte_name: Optional[str] = None,
@@ -399,13 +432,14 @@ def get_vocs(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    cursor: Optional[str] = None,
+) -> Page:
     """
     Get volatile organic compounds (VOCs) test results globally.
 
     Args:
-        limit: Maximum records to return. Left out (None): every matching
-                record, fetched 1,000 at a time (1 credit per 1,000 records)
+        limit: Records to return, up to 10,000 (the default). One call is one
+                request and 1 credit, whatever the limit.
         detections_only: Only return detected results (value > 0)
         min_concentration: Minimum concentration
         result_analyte_name: Filter by specific VOC (e.g., 'BENZENE', 'TOLUENE')
@@ -414,9 +448,10 @@ def get_vocs(
         base_url: Override base API URL
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
+        cursor: ``next_cursor`` from the previous page, to continue from it
 
     Returns:
-        List of VOC test records
+        A Page (a list) of VOC test records; ``.has_more`` and ``.next()`` for more
 
     Example:
         >>> # Get all VOC tests
@@ -442,4 +477,4 @@ def get_vocs(
 
         if era:
             params["era"] = era
-        return fetch_pages(client, "/api/v1/records/vocs", params, check_limit(limit))
+        return fetch_page(client, "/api/v1/records/vocs", params, check_limit(limit), cursor)

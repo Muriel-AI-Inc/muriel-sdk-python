@@ -93,8 +93,8 @@ def test_cas_number_is_refused_locally():
 
 
 def test_out_of_credits_is_a_credits_error_with_the_server_message():
-    NEXT["resp"] = _Resp(402, {"detail": "Out of credits. Data calls cost 1 credit per "
-                                         "1,000 records returned."})
+    NEXT["resp"] = _Resp(402, {"detail": "Out of credits. REST API data requests cost 1 "
+                                         "credit each (up to 10,000 records)."})
     try:
         get_results(pwsid="IL0316000", api_key=KEY)
         raise AssertionError("expected MurielCreditsError")
@@ -103,7 +103,7 @@ def test_out_of_credits_is_a_credits_error_with_the_server_message():
         assert exc.status_code == 402
         assert msg.startswith("Out of Muriel API credits") and "buy more credits" in msg
         assert "info@murielai.io" in msg and "nothing was charged" in msg
-        assert "1,000 records" in exc.server_message
+        assert "10,000 records" in exc.server_message
     finally:
         NEXT["resp"] = _Resp()
 
@@ -203,6 +203,215 @@ def test_systems_limit_none_pages_through_the_whole_state():
     assert calls[-1] == {"limit": 2, "offset": 2} and one["system_count"] == 2
 
 
+# ---- one request per call, and looping with Page.next() / cursor= ----------
+
+MAX = 10_000
+
+
+def _paged(total, cap=None):
+    """A fake offset-paged server (system, state, address routes): at most
+    10,000 a request, `pagination` on each response, an optional offset cap."""
+    def req(self, method, url, params=None, json=None, timeout=None, **kw):
+        p = dict(params or {})
+        SENT.append({"method": method, "url": url, "params": p, "key": self.headers.get("X-API-Key")})
+        off, lim = int(p.get("offset", 0)), int(p["limit"])
+        assert lim <= MAX, "the API rejects a limit over 10,000"
+        n = max(0, min(lim, total - off))
+        more = off + n < total
+        capped = cap is not None and more and off + lim >= cap
+        return _Resp(body={"records": [{"i": off + k} for k in range(n)], "total_records": total,
+                           "pagination": {"offset": off, "has_more": more and not capped,
+                                          "offset_limit_reached": capped,
+                                          "max_offset": cap or 1_000_000}})
+    return req
+
+
+def _cursor_feed(total, fail_once_at=None):
+    """A fake feed route paging with pagination.next_cursor (the position, as a
+    string); optionally rate-limits one request once."""
+    state = {"failed": False}
+
+    def req(self, method, url, params=None, json=None, timeout=None, **kw):
+        p = dict(params or {})
+        SENT.append({"method": method, "url": url, "params": p, "key": self.headers.get("X-API-Key")})
+        at, lim = int(p.get("cursor", 0)), int(p["limit"])
+        assert lim <= MAX, "the API rejects a limit over 10,000"
+        assert "offset" not in p, "a cursor route is never sent an offset"
+        if fail_once_at is not None and at == fail_once_at and not state["failed"]:
+            state["failed"] = True
+            return _Resp(429, {"detail": "Rate limit: 60 requests a minute per key."})
+        n = max(0, min(lim, total - at))
+        more = at + n < total
+        return _Resp(body={"records": [{"i": at + k} for k in range(n)],
+                           "pagination": {"has_more": more,
+                                          "next_cursor": str(at + n) if more else None}})
+    return req
+
+
+def _with(fake, fn):
+    saved = requests.Session.request
+    requests.Session.request = fake
+    try:
+        return fn()
+    finally:
+        requests.Session.request = saved
+
+
+def test_a_feed_is_one_request_of_at_most_10000():
+    SENT.clear()
+    page = _with(_cursor_feed(25_000), lambda: get_lead(api_key=KEY))
+    assert len(SENT) == 1 and SENT[0]["params"]["limit"] == MAX
+    assert len(page) == MAX and isinstance(page, list)
+    assert page.has_more and page.next_cursor == "10000"
+
+
+def test_next_continues_with_the_same_filters_one_request_a_page():
+    SENT.clear()
+
+    def loop():
+        page = get_lead(min_concentration=0.015, api_key=KEY)
+        rows = list(page)
+        while page.has_more:
+            page = page.next()
+            rows += page
+        return rows, page
+    rows, last = _with(_cursor_feed(25_000), loop)
+    assert [r["i"] for r in rows] == list(range(25_000))
+    assert [s["params"].get("cursor") for s in SENT] == [None, "10000", "20000"]
+    assert all(s["params"]["min_concentration"] == 0.015 for s in SENT)
+    assert not last.has_more and last.next_cursor is None and last.next() == []
+
+
+def test_cursor_argument_does_what_next_does():
+    SENT.clear()
+    page = _with(_cursor_feed(25_000), lambda: get_lead(cursor="20000", api_key=KEY))
+    assert SENT[0]["params"]["cursor"] == "20000" and len(page) == 5_000 and not page.has_more
+
+
+def test_a_limit_over_10000_is_refused_and_says_how_to_loop():
+    import pytest
+    SENT.clear()
+    with pytest.raises(MurielValidationError, match=r"page\.next\(\)"):
+        get_lead(limit=50_000, api_key=KEY)
+    with pytest.raises(MurielValidationError):
+        get_results(pwsid="IL0316000", limit=10_001, api_key=KEY)
+    with pytest.raises(MurielValidationError):
+        muriel.get_latest(limit=20_000, api_key=KEY)
+    assert SENT == []
+
+
+def test_limit_none_is_one_full_page_with_a_warning():
+    import pytest
+    SENT.clear()
+    with pytest.warns(UserWarning, match="no longer fetches every record"):
+        page = _with(_cursor_feed(25_000), lambda: get_lead(limit=None, api_key=KEY))
+    assert len(SENT) == 1 and len(page) == MAX and page.has_more
+
+
+def test_limit_left_out_is_still_ten():
+    SENT.clear()
+    rows = _with(_paged(2_500), lambda: get_results(pwsid="IL0316000", api_key=KEY))
+    assert len(rows) == 10 and len(SENT) == 1 and SENT[0]["params"]["limit"] == 10
+
+
+def test_a_system_pages_by_offset_and_knows_its_total():
+    SENT.clear()
+
+    def two():
+        page = get_results(pwsid="IL0316000", limit=MAX, api_key=KEY)
+        return page, page.next()
+    first, second = _with(_paged(15_000), two)
+    assert [s["params"]["offset"] for s in SENT if "offset" in s["params"]] == [10_000]
+    assert "offset" not in SENT[0]["params"]
+    assert first.total == 15_000 and first.next_cursor == "offset:10000"
+    assert len(second) == 5_000 and second[0]["i"] == 10_000 and not second.has_more
+
+
+def test_paging_starts_from_the_offset_given():
+    SENT.clear()
+
+    def run():
+        page = get_results(pwsid="IL0316000", limit=1_000, offset=1_500, api_key=KEY)
+        return page, page.next()
+    first, second = _with(_paged(5_000), run)
+    assert first[0]["i"] == 1_500 and second[0]["i"] == 2_500
+
+
+def test_a_state_query_stops_at_the_offset_cap_and_says_so():
+    import pytest
+    SENT.clear()
+    with pytest.warns(UserWarning, match="paging limit"):
+        page = _with(_paged(500_000, cap=100_000),
+                     lambda: get_results(state="IL", analyte="Lead", limit=MAX,
+                                         cursor="offset:90000", api_key=KEY))
+    assert len(page) == MAX and not page.has_more
+
+
+def test_limit_zero_is_refused():
+    import pytest
+    with pytest.raises(MurielValidationError):
+        get_results(pwsid="IL0316000", limit=0, api_key=KEY)
+
+
+def test_a_rate_limited_request_is_retried_not_lost():
+    from muriel import paging
+    saved, paging.RATE_LIMIT_WAIT = paging.RATE_LIMIT_WAIT, 0
+    try:
+        SENT.clear()
+        page = _with(_cursor_feed(2_500, fail_once_at=0), lambda: muriel.get_pfas(api_key=KEY))
+    finally:
+        paging.RATE_LIMIT_WAIT = saved
+    assert len(page) == 2_500 and len(SENT) == 2
+
+
+def test_an_older_server_without_a_cursor_gives_one_page():
+    SENT.clear()
+    old = lambda self, method, url, params=None, **kw: (
+        SENT.append({"params": dict(params or {})}) or
+        _Resp(body={"records": [{"i": k} for k in range(1000)], "pagination": None}))
+    page = _with(old, lambda: get_lead(api_key=KEY))
+    assert len(page) == 1000 and len(SENT) == 1 and not page.has_more
+
+
+def test_an_analyte_group_query_follows_the_cursor():
+    SENT.clear()
+
+    def run():
+        page = get_results(analyte_group="pfas", limit=MAX, api_key=KEY)
+        return page, page.next()
+    first, second = _with(_cursor_feed(12_100), run)
+    assert len(first) == MAX and len(second) == 2_100
+    assert SENT[-1]["url"].endswith("/api/v1/records/group/pfas")
+    assert SENT[-1]["params"]["cursor"] == "10000"
+
+
+def test_a_feed_limit_of_zero_is_refused():
+    import pytest
+    with pytest.raises(MurielValidationError):
+        get_lead(limit=0, api_key=KEY)
+
+
+def test_a_rate_limit_error_says_how_long_to_wait():
+    import pytest
+    from muriel import MurielRateLimitError, paging
+    # Retries off for this one: it is about the error the last try raises.
+    saved, paging.RATE_LIMIT_TRIES = paging.RATE_LIMIT_TRIES, 1
+    r = _Resp(429, {"detail": "Rate limit: 60 requests a minute per key. Wait and retry."})
+    r.headers = {"Retry-After": "20"}
+    NEXT["resp"] = r
+    with pytest.raises(MurielRateLimitError) as info:
+        get_results(pwsid="IL0316000", api_key=KEY)
+    assert info.value.retry_after == 20 and info.value.status_code == 429
+    NEXT["resp"] = _Resp()
+    paging.RATE_LIMIT_TRIES = saved
+
+
+def test_requests_say_they_come_from_this_package():
+    SystemsClient(api_key=KEY).get_systems(state="DE")
+    ua = _last()["user_agent"]
+    assert ua.startswith(f"muriel-python/{muriel.__version__} python/"), ua
+
+
 if __name__ == "__main__":
     import sys
     failed = 0
@@ -216,171 +425,3 @@ if __name__ == "__main__":
                 print("FAIL", name, repr(exc))
     print("\nALL TESTS PASS" if not failed else f"\n{failed} FAILED")
     sys.exit(1 if failed else 0)
-
-
-# ---- limit=None and limits over 1,000 page for you ------------------------
-
-def _paged(total, cap=None):
-    """A fake server holding `total` records that pages like the API: at most
-    1,000 a request, ordered, `pagination` on each response, and (for state
-    and area routes) an offset cap."""
-    def req(self, method, url, params=None, json=None, timeout=None, **kw):
-        p = dict(params or {})
-        SENT.append({"method": method, "url": url, "params": p, "key": self.headers.get("X-API-Key")})
-        off, lim = int(p.get("offset", 0)), int(p["limit"])
-        assert lim <= 1000, "the API rejects a limit over 1,000"
-        n = max(0, min(lim, total - off))
-        more = off + n < total
-        capped = cap is not None and more and off + lim >= cap
-        return _Resp(body={"records": [{"i": off + k} for k in range(n)],
-                           "pagination": {"has_more": more and not capped,
-                                          "offset_limit_reached": capped,
-                                          "max_offset": cap or 1_000_000}})
-    return req
-
-
-def _with(fake, fn):
-    saved = requests.Session.request
-    requests.Session.request = fake
-    try:
-        return fn()
-    finally:
-        requests.Session.request = saved
-
-
-def test_limit_none_returns_a_whole_system():
-    SENT.clear()
-    rows = _with(_paged(2_500), lambda: get_results(pwsid="IL0316000", limit=None, api_key=KEY))
-    assert len(rows) == 2_500 and [r["i"] for r in rows] == list(range(2_500))
-    assert [s["params"]["offset"] for s in SENT] == [0, 1000, 2000]
-    assert all(s["params"]["limit"] == 1000 for s in SENT)
-    assert all(s["url"].endswith("/api/v1/records/system/IL0316000") for s in SENT)
-
-
-def test_limit_left_out_is_still_ten():
-    SENT.clear()
-    rows = _with(_paged(2_500), lambda: get_results(pwsid="IL0316000", api_key=KEY))
-    assert len(rows) == 10 and len(SENT) == 1 and SENT[0]["params"]["limit"] == 10
-
-
-def test_a_limit_over_1000_is_fetched_in_pages_and_stops_there():
-    SENT.clear()
-    rows = _with(_paged(5_000), lambda: get_results(pwsid="IL0316000", limit=2_500, api_key=KEY))
-    assert len(rows) == 2_500
-    assert [(s["params"]["offset"], s["params"]["limit"]) for s in SENT] == [(0, 1000), (1000, 1000), (2000, 500)]
-
-
-def test_paging_starts_from_the_offset_given():
-    SENT.clear()
-    rows = _with(_paged(2_500), lambda: get_results(pwsid="IL0316000", limit=None, offset=1_500, api_key=KEY))
-    assert len(rows) == 1_000 and rows[0]["i"] == 1_500
-
-
-def test_a_state_query_stops_at_the_offset_cap_and_says_so():
-    import pytest
-    SENT.clear()
-    with pytest.warns(UserWarning, match="Stopped at 3,000 records"):
-        rows = _with(_paged(50_000, cap=3_000),
-                     lambda: get_results(state="IL", analyte="Lead", limit=None, api_key=KEY))
-    assert len(rows) == 3_000
-
-
-def test_limit_zero_is_refused():
-    import pytest
-    with pytest.raises(MurielValidationError):
-        get_results(pwsid="IL0316000", limit=0, api_key=KEY)
-
-
-# ---- contaminant feeds: every record by default, through the API's cursor ----
-
-def _cursor_feed(total, fail_once_at=None):
-    """A fake feed route that pages with pagination.next_cursor (the offset,
-    as a string) and, optionally, rate-limits one page once."""
-    state = {"failed": False}
-
-    def req(self, method, url, params=None, json=None, timeout=None, **kw):
-        p = dict(params or {})
-        SENT.append({"method": method, "url": url, "params": p, "key": self.headers.get("X-API-Key")})
-        at, lim = int(p.get("cursor", 0)), int(p["limit"])
-        assert lim <= 1000, "the API rejects a limit over 1,000"
-        if fail_once_at is not None and at == fail_once_at and not state["failed"]:
-            state["failed"] = True
-            return _Resp(429, {"detail": "Rate limit: 60 requests a minute per key."})
-        n = max(0, min(lim, total - at))
-        more = at + n < total
-        return _Resp(body={"records": [{"i": at + k} for k in range(n)],
-                           "pagination": {"has_more": more,
-                                          "next_cursor": str(at + n) if more else None}})
-    return req
-
-
-def test_a_feed_returns_every_record_when_no_limit_is_given():
-    SENT.clear()
-    rows = _with(_cursor_feed(2_500), lambda: get_lead(api_key=KEY))
-    assert [r["i"] for r in rows] == list(range(2_500))
-    assert [s["params"].get("cursor") for s in SENT] == [None, "1000", "2000"]
-    assert all(s["params"]["limit"] == 1000 and s["url"].endswith("/api/v1/records/lead") for s in SENT)
-
-
-def test_a_feed_with_limit_none_is_the_same():
-    SENT.clear()
-    rows = _with(_cursor_feed(1_200), lambda: get_lead(limit=None, api_key=KEY))
-    assert len(rows) == 1_200 and len(SENT) == 2
-
-
-def test_a_feed_limit_stops_there_and_filters_go_on_every_page():
-    SENT.clear()
-    rows = _with(_cursor_feed(5_000), lambda: get_lead(limit=1_500, min_concentration=0.015, api_key=KEY))
-    assert len(rows) == 1_500
-    assert [(s["params"].get("cursor"), s["params"]["limit"]) for s in SENT] == [(None, 1000), ("1000", 500)]
-    assert all(s["params"]["min_concentration"] == 0.015 for s in SENT)
-
-
-def test_a_rate_limited_page_is_retried_not_lost():
-    from muriel import paging
-    saved, paging.RATE_LIMIT_WAIT = paging.RATE_LIMIT_WAIT, 0
-    try:
-        SENT.clear()
-        rows = _with(_cursor_feed(2_500, fail_once_at=1000), lambda: muriel.get_pfas(api_key=KEY))
-    finally:
-        paging.RATE_LIMIT_WAIT = saved
-    assert len(rows) == 2_500 and len(SENT) == 4
-
-
-def test_an_older_server_without_a_cursor_gives_one_page_not_a_loop():
-    SENT.clear()
-    old = lambda self, method, url, params=None, **kw: (
-        SENT.append({"params": dict(params or {})}) or
-        _Resp(body={"records": [{"i": k} for k in range(1000)], "pagination": None}))
-    rows = _with(old, lambda: get_lead(api_key=KEY))
-    assert len(rows) == 1000 and len(SENT) == 1
-
-
-def test_an_analyte_group_query_follows_the_cursor():
-    SENT.clear()
-    rows = _with(_cursor_feed(2_100), lambda: get_results(analyte_group="pfas", limit=None, api_key=KEY))
-    assert len(rows) == 2_100 and SENT[-1]["url"].endswith("/api/v1/records/group/pfas")
-
-
-def test_a_feed_limit_of_zero_is_refused():
-    import pytest
-    with pytest.raises(MurielValidationError):
-        get_lead(limit=0, api_key=KEY)
-
-
-def test_a_rate_limit_error_says_how_long_to_wait():
-    import pytest
-    from muriel import MurielRateLimitError
-    r = _Resp(429, {"detail": "Rate limit: 60 requests a minute per key. Wait and retry."})
-    r.headers = {"Retry-After": "20"}
-    NEXT["resp"] = r
-    with pytest.raises(MurielRateLimitError) as info:
-        get_results(pwsid="IL0316000", api_key=KEY)
-    assert info.value.retry_after == 20 and info.value.status_code == 429
-    NEXT["resp"] = _Resp()
-
-
-def test_requests_say_they_come_from_this_package():
-    SystemsClient(api_key=KEY).get_systems(state="DE")
-    ua = _last()["user_agent"]
-    assert ua.startswith(f"muriel-python/{muriel.__version__} python/"), ua

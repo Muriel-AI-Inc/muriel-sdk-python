@@ -3,7 +3,7 @@
 from muriel import get_state_facilities, get_facility_geocoding
 
 API_KEY = None  # None: read MURIEL_API_KEY from the environment
-# Data calls cost 1 credit per 1,000 records returned, added up across calls.
+# Each data call is one request: 1 credit, up to 10,000 records.
 
 
 def example_get_state_facilities():

@@ -1,18 +1,18 @@
 """Water quality sample results endpoints."""
 
-from typing import List, Optional, Dict, Any
+from typing import Optional, Dict, Any
 
 from ..client import MurielClient
 from ..exceptions import MurielValidationError
-from ..paging import PAGE_SIZE, fetch_pages
+from ..paging import Page, check_limit, fetch_page, pageable
 from ..utils import (
     build_sort_param,
-    extract_records,
     resolve_analyte,
     resolve_limit,
 )
 
-# Distinguishes limit=None ("everything") from limit left out (the default).
+# Distinguishes limit=None (now: one full page, with a warning) from limit left
+# out (the default).
 _DEFAULT = object()
 
 
@@ -43,6 +43,7 @@ def _append_filter_params(
         params["offset"] = offset
 
 
+@pageable
 def get_results(
     pwsid: Optional[str] = None,
     address: Optional[str] = None,
@@ -66,19 +67,26 @@ def get_results(
     offset: int = 0,
     base_url: Optional[str] = None,
     era: Optional[str] = None,
+    cursor: Optional[str] = None,
     **extra_params: Any,
-) -> List[Dict[str, Any]]:
+) -> Page:
     """
     Query water quality sample results.
 
     Accepts ``analyte`` or ``result_analyte_name`` (synonyms) and ``num`` or
-    ``limit`` for the number of records. Left out, ``limit`` is 10.
-    ``limit=None`` returns every matching record, and a limit over 1,000 is
-    fetched in pages of 1,000 -- the SDK pages for you. A single system
-    (``pwsid``) pages through its whole record; a state, analyte group or
-    address query stops at the API's 10,000-record offset limit with a warning
-    (narrow it with dates or an analyte). Large pulls are billed like any other:
-    1 credit per 1,000 records.
+    ``limit`` for the number of records: left out, 10; at most 10,000.
+
+    ONE REQUEST, 1 CREDIT, whatever the limit. The result is a ``Page`` (a list
+    of records) with ``has_more`` and ``next_cursor``; for more, loop::
+
+        page = get_results(state="IL", analyte="Lead", limit=10_000)
+        while page.has_more:
+            page = page.next()        # the next 10,000, 1 credit
+
+    or pass ``cursor=page.next_cursor`` with the same arguments. A single
+    system (``pwsid``) pages through its whole record; a state query goes
+    100,000 records deep (narrow it with dates or an analyte to go further);
+    an address query is one page.
 
     ``era``: ``"all"`` includes the historical archive, ``"recent"`` is the
     window states currently publish. Left unset, the server decides: history
@@ -90,11 +98,8 @@ def get_results(
             "numbers. Filter by analyte name (analyte=...) instead.")
     if era is not None and era not in ("all", "recent"):
         raise MurielValidationError('era must be "all" or "recent".')
-    # limit=None means every record; left out, the default (num, else 10).
-    want: Optional[int] = (resolve_limit(num=num, limit=None) if limit is _DEFAULT
-                           else None if limit is None else int(limit))
-    if want is not None and want < 1:
-        raise MurielValidationError("limit must be at least 1, or None for every record.")
+    # Left out: the default (num, else 10). None: one full page, with a warning.
+    want = check_limit(resolve_limit(num=num, limit=None) if limit is _DEFAULT else limit)
     analyte_name = resolve_analyte(analyte, result_analyte_name)
     sort_value = build_sort_param(latest)
 
@@ -151,7 +156,4 @@ def get_results(
         if end_date:
             params["end_date"] = end_date
 
-        if want is not None and want <= PAGE_SIZE:
-            response = client.get(endpoint, params={**params, "limit": want})
-            return extract_records(response)
-        return fetch_pages(client, endpoint, params, want, offset)
+        return fetch_page(client, endpoint, params, want, cursor)

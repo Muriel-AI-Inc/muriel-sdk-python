@@ -7,9 +7,8 @@ Set your key once and every call picks it up:
 What it costs (one price list for the app, the API and the MCP connector):
   * an agent question is metered like a question in the app: typically 1-3
     credits, never more than 8;
-  * a traditional data call costs 1 credit per 1,000 records returned, added
-    up across calls -- the 10-record lookups below cost a hundredth of a
-    credit each.
+  * a traditional data call is one request and costs 1 credit, up to 10,000
+    records; for more, loop with page.next().
 Every account gets 8 free credits a month. Out of credits raises
 MurielCreditsError before anything runs.
 """

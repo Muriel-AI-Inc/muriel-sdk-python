@@ -1,6 +1,7 @@
 """Muriel Python SDK - Official SDK for the Muriel® Water Quality API."""
 
 from .client import MurielClient
+from .paging import Page
 from .agent import Agent, query
 from .clients import RequirementsClient, SamplesClient, SystemsClient
 from .endpoints.results import get_results
@@ -36,10 +37,11 @@ from .exceptions import (
     MurielCreditsError,
 )
 
-__version__ = "0.2.10"
+__version__ = "0.3.0"
 __all__ = [
     # Client
     "MurielClient",
+    "Page",
     "Agent",
     "query",
     "RequirementsClient",
