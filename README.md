@@ -243,6 +243,33 @@ publish, `"historical"` for the archive. Pass `era="all"` to include history in
 the national feeds, or `era="recent"` to limit a system or state query to
 current results.
 
+### What's new since you last looked: `date_added`
+
+Every record also carries `date_added`: the day the state first published the
+result. A sample collected on 3 November can appear on the state's site weeks
+later, so the collection date can't tell you what's new. `date_added` can.
+Filter on it with `added_since` and `added_until` (`"YYYY-MM-DD"` or a `date`),
+on `get_results()` and every contaminant feed:
+
+```python
+from datetime import date, timedelta
+from muriel import get_results, get_lead
+
+# Everything Georgia published in the last week
+week = get_results(state="GA", added_since=date.today() - timedelta(days=7), limit=10_000)
+
+# New lead results nationwide since 1 December, one page at a time
+page = get_lead(added_since="2026-12-01")
+while page.has_more:
+    page = page.next()            # keeps added_since
+```
+
+When Muriel's checks of a state were more than a day apart, `date_added` is the
+middle of that gap, and `date_added_earliest` and `date_added_latest` bound it;
+otherwise those two are `None`. Results a state had already published before
+Muriel began watching it have `date_added = None`, and the `added_since` and
+`added_until` filters leave them out.
+
 | Function | What it returns |
 |---|---|
 | `get_results()` | Results by system, state, analyte group or address, with filters for dates, detections, concentration and analyte |

@@ -38,4 +38,9 @@ environment `pypi`.
 
 ## History
 
+- **0.4.0** (draft): `date_added`, `date_added_earliest`, `date_added_latest`
+  on every record (and on `WaterQualityRecord`); `added_since`/`added_until`
+  on `get_results()` and every contaminant feed, kept by `Page.next()`, checked
+  locally (a malformed date raises `MurielValidationError` before any request).
+
 - **0.2.8** (2026-10-21): published by the workflow without problems.

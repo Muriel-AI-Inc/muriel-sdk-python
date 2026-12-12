@@ -31,6 +31,19 @@ class WaterQualityRecord(BaseModel):
     distance_miles: Optional[float] = Field(
         None, description="Distance from query point (for address-based queries)"
     )
+    date_added: Optional[str] = Field(
+        None,
+        description="Day the state first published this result (YYYY-MM-DD). When "
+        "Muriel's checks of the state were more than a day apart, the midpoint of "
+        "that window, which date_added_earliest and date_added_latest bound. None "
+        "for results the state had published before Muriel began watching it.",
+    )
+    date_added_earliest: Optional[str] = Field(
+        None, description="Earliest day the result can have been published (YYYY-MM-DD)"
+    )
+    date_added_latest: Optional[str] = Field(
+        None, description="Latest day the result can have been published (YYYY-MM-DD)"
+    )
 
     class Config:
         extra = "allow"

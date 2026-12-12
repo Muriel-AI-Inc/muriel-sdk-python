@@ -10,7 +10,9 @@ one credit a page::
         page = page.next()
 
 Narrow a feed (era, detections_only, min_concentration, geocoded_only) to get
-what you need in fewer pages. ``get_latest`` returns the newest ``limit``
+what you need in fewer pages. ``added_since`` keeps only results the state first
+published on or after a day (``date_added``): the cheap way to poll for what is
+new. ``get_latest`` returns the newest ``limit``
 results (default 10) across every contaminant and has no next page.
 """
 
@@ -18,7 +20,7 @@ from typing import Dict, Any, Optional
 
 from ..client import MurielClient
 from ..paging import MAX_RECORDS, Page, check_limit, fetch_page, pageable
-from ..utils import extract_records
+from ..utils import add_added_params, extract_records
 
 
 def get_latest(
@@ -62,6 +64,8 @@ def get_lead(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get lead test results globally.
@@ -77,6 +81,9 @@ def get_lead(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of lead test records; ``.has_more`` and ``.next()`` for more
@@ -100,6 +107,7 @@ def get_lead(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/lead", params, check_limit(limit), cursor)
 
 
@@ -114,6 +122,8 @@ def get_pfas(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get PFAS (forever chemicals) test results globally.
@@ -130,6 +140,9 @@ def get_pfas(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of PFAS test records; ``.has_more`` and ``.next()`` for more
@@ -158,6 +171,7 @@ def get_pfas(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/pfas", params, check_limit(limit), cursor)
 
 
@@ -170,6 +184,8 @@ def get_coliform(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get coliform (TCR) and E. coli test results globally.
@@ -184,6 +200,9 @@ def get_coliform(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of coliform and E. coli test records; ``.has_more`` and ``.next()`` for more
@@ -208,6 +227,7 @@ def get_coliform(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/coliform", params, check_limit(limit), cursor)
 
 
@@ -221,6 +241,8 @@ def get_nitrate(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get nitrate and nitrate-nitrite test results globally.
@@ -236,6 +258,9 @@ def get_nitrate(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of nitrate test records; ``.has_more`` and ``.next()`` for more
@@ -259,6 +284,7 @@ def get_nitrate(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/nitrate", params, check_limit(limit), cursor)
 
 
@@ -273,6 +299,8 @@ def get_dbps(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get disinfection by-products (DBPs) test results globally.
@@ -289,6 +317,9 @@ def get_dbps(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of DBP test records; ``.has_more`` and ``.next()`` for more
@@ -317,6 +348,7 @@ def get_dbps(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/dbps", params, check_limit(limit), cursor)
 
 
@@ -330,6 +362,8 @@ def get_arsenic(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get arsenic test results globally.
@@ -345,6 +379,9 @@ def get_arsenic(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of arsenic test records; ``.has_more`` and ``.next()`` for more
@@ -368,6 +405,7 @@ def get_arsenic(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/arsenic", params, check_limit(limit), cursor)
 
 
@@ -381,6 +419,8 @@ def get_manganese(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get manganese test results globally.
@@ -396,6 +436,9 @@ def get_manganese(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of manganese test records; ``.has_more`` and ``.next()`` for more
@@ -419,6 +462,7 @@ def get_manganese(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/manganese", params, check_limit(limit), cursor)
 
 
@@ -433,6 +477,8 @@ def get_vocs(
     base_url: Optional[str] = None,
     era: Optional[str] = None,
     cursor: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
 ) -> Page:
     """
     Get volatile organic compounds (VOCs) test results globally.
@@ -449,6 +495,9 @@ def get_vocs(
         era: "recent" (default: the window states currently publish) or "all"
              (include the historical archive)
         cursor: ``next_cursor`` from the previous page, to continue from it
+        added_since: Only results the state first published on or after this
+             day ("YYYY-MM-DD" or a date), by ``date_added``
+        added_until: Only results first published on or before this day
 
     Returns:
         A Page (a list) of VOC test records; ``.has_more`` and ``.next()`` for more
@@ -477,4 +526,5 @@ def get_vocs(
 
         if era:
             params["era"] = era
+        add_added_params(params, added_since, added_until)
         return fetch_page(client, "/api/v1/records/vocs", params, check_limit(limit), cursor)

@@ -32,6 +32,38 @@ def resolve_limit(num: Optional[int] = None, limit: Optional[int] = None) -> int
     return 10
 
 
+def added_param(value: Any, name: str) -> Optional[str]:
+    """A date_added filter as the API wants it: YYYY-MM-DD. Accepts a string,
+    a datetime.date or a datetime.datetime; None passes through."""
+    from datetime import date
+
+    from .exceptions import MurielValidationError
+
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value).strip()
+    if len(text) >= 10:
+        try:
+            return date.fromisoformat(text[:10]).isoformat()
+        except ValueError:
+            pass
+    raise MurielValidationError(f"{name} must be a date (YYYY-MM-DD), got {value!r}.")
+
+
+def add_added_params(params: Dict[str, Any], added_since: Any, added_until: Any) -> None:
+    """Put added_since/added_until on a request, validated."""
+    since = added_param(added_since, "added_since")
+    until = added_param(added_until, "added_until")
+    if since:
+        params["added_since"] = since
+    if until:
+        params["added_until"] = until
+
+
 def build_sort_param(latest: bool) -> Optional[str]:
     return "recent" if latest else None
 

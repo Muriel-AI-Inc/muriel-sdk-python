@@ -83,6 +83,52 @@ def test_era_is_passed_and_checked():
         pass
 
 
+def test_added_since_and_until_are_sent_as_dates():
+    import datetime
+    get_results(state="ga", added_since="2026-12-01", added_until=datetime.date(2026, 12, 10),
+                api_key=KEY)
+    p = _last()["params"]
+    assert p["added_since"] == "2026-12-01" and p["added_until"] == "2026-12-10"
+    get_results(pwsid="GA1230087", added_since=datetime.datetime(2026, 12, 3, 9, 30), api_key=KEY)
+    assert _last()["params"]["added_since"] == "2026-12-03" and "added_until" not in _last()["params"]
+
+
+def test_added_since_on_every_feed_and_kept_by_next():
+    from muriel import (get_arsenic, get_coliform, get_dbps, get_manganese, get_nitrate,
+                        get_pfas, get_vocs)
+    for fn in (get_lead, get_pfas, get_coliform, get_nitrate, get_dbps, get_arsenic,
+               get_manganese, get_vocs):
+        fn(limit=5, added_since="2026-12-01", api_key=KEY)
+        assert _last()["params"]["added_since"] == "2026-12-01", fn.__name__
+    NEXT["resp"] = _Resp(body={"records": [{"pwsid": "GA1"}],
+                               "pagination": {"has_more": True, "next_cursor": "abc"}})
+    page = get_lead(limit=1, added_since="2026-12-01", api_key=KEY)
+    NEXT["resp"] = _Resp()
+    page.next()
+    assert _last()["params"]["added_since"] == "2026-12-01" and _last()["params"]["cursor"] == "abc"
+
+
+def test_a_bad_added_since_is_refused_locally():
+    n = len(SENT)
+    for bad in ("12/01/2026", "yesterday", "2026-13-01"):
+        try:
+            get_results(state="GA", added_since=bad, api_key=KEY)
+            raise AssertionError("expected MurielValidationError for " + bad)
+        except MurielValidationError:
+            pass
+    assert len(SENT) == n
+
+
+def test_records_model_has_date_added():
+    from muriel.models import WaterQualityRecord
+    r = WaterQualityRecord(result_uuid="u", state="GA", pwsid="GA1", system_name="X",
+                           date_added="2026-12-04", date_added_earliest=None,
+                           date_added_latest=None)
+    assert r.date_added == "2026-12-04" and r.date_added_earliest is None
+    assert WaterQualityRecord(result_uuid="u", state="GA", pwsid="GA1",
+                              system_name="X").date_added is None
+
+
 def test_cas_number_is_refused_locally():
     n = len(SENT)
     try:

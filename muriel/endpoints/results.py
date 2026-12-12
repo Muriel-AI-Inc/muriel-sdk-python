@@ -6,6 +6,7 @@ from ..client import MurielClient
 from ..exceptions import MurielValidationError
 from ..paging import Page, check_limit, fetch_page, pageable
 from ..utils import (
+    add_added_params,
     build_sort_param,
     resolve_analyte,
     resolve_limit,
@@ -57,6 +58,8 @@ def get_results(
     latest: bool = True,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    added_since: Any = None,
+    added_until: Any = None,
     radius_miles: float = 10.0,
     geocoded_only: bool = False,
     detections_only: bool = False,
@@ -91,6 +94,16 @@ def get_results(
     ``era``: ``"all"`` includes the historical archive, ``"recent"`` is the
     window states currently publish. Left unset, the server decides: history
     for a system, state or address; the current window for an analyte group.
+
+    ``start_date``/``end_date`` filter on when the sample was collected.
+    ``added_since``/``added_until`` (``"YYYY-MM-DD"`` or a ``date``) filter on
+    ``date_added``, the day the state first published the result -- the way to
+    ask "what is new since I last looked"::
+
+        new = get_results(state="GA", added_since="2026-12-01", limit=10_000)
+
+    Results the state had published before Muriel began watching it have no
+    ``date_added`` and are left out by these two filters.
     """
     if cas_number:
         raise MurielValidationError(
@@ -102,6 +115,8 @@ def get_results(
     want = check_limit(resolve_limit(num=num, limit=None) if limit is _DEFAULT else limit)
     analyte_name = resolve_analyte(analyte, result_analyte_name)
     sort_value = build_sort_param(latest)
+    added: Dict[str, Any] = {}
+    add_added_params(added, added_since, added_until)
 
     client_kwargs = {"api_key": api_key}
     if base_url:
@@ -155,5 +170,6 @@ def get_results(
             params["start_date"] = start_date
         if end_date:
             params["end_date"] = end_date
+        params.update(added)
 
         return fetch_page(client, endpoint, params, want, cursor)
