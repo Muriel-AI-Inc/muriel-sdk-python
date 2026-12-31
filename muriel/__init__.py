@@ -27,6 +27,7 @@ from .endpoints.contaminants import (
     get_manganese,
     get_vocs,
 )
+from .endpoints.exceedances import get_exceedances
 from .exceptions import (
     MurielAPIError,
     MurielAuthenticationError,
@@ -37,7 +38,7 @@ from .exceptions import (
     MurielCreditsError,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = [
     # Client
     "MurielClient",
@@ -66,6 +67,7 @@ __all__ = [
     "get_arsenic",
     "get_manganese",
     "get_vocs",
+    "get_exceedances",
     # Exceptions
     "MurielAPIError",
     "MurielAuthenticationError",

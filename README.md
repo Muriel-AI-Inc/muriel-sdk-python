@@ -270,10 +270,51 @@ otherwise those two are `None`. Results a state had already published before
 Muriel began watching it have `date_added = None`, and the `added_since` and
 `added_until` filters leave them out.
 
+### Only what matters: `get_exceedances`
+
+`get_exceedances()` returns only the results that cross a line: a result above
+its federal MCL, a lead or copper tap above the action level, or a total
+coliform or E. coli positive. Each record carries an `exceedance` dict with the
+standard, its limit and how far over it the result is:
+
+```python
+from muriel import get_exceedances
+
+# New E. coli positives in Texas since 1 December
+for r in get_exceedances(state="TX", type="e_coli", added_since="2026-12-01"):
+    print(r["system_name"], r["sample_collection_date"], r["result_sample_point"])
+
+# Every MCL exceedance on record for one system, worst first
+hits = get_exceedances(pwsid="IL0316000", type="mcl", era="all")
+hits.sort(key=lambda r: r["exceedance"]["times_limit"] or 0, reverse=True)
+```
+
+`type` is `"mcl"`, `"action_level"`, `"bacteria"` (coliform and E. coli) or
+`"e_coli"`, or a list of them; leave it out for all. `contaminant` narrows to
+one ("Lead", "NITRATE"). It takes the same `state`, `pwsid`, dates,
+`added_since`/`added_until`, `era` and paging as the other functions.
+
+| `exceedance` field | Meaning |
+|---|---|
+| `type` | `mcl`, `action_level`, `coliform_positive` or `e_coli_positive` |
+| `standard`, `basis` | The federal standard and its kind (MCL, action level, treatment technique) |
+| `limit`, `limit_unit` | The limit as the standard states it |
+| `limit_mgl` | The limit in mg/L, for mass concentrations |
+| `times_limit` | The result divided by the limit; `None` for positives |
+| `acute` | Whether the standard is acute (nitrate, E. coli) |
+
+A single result above a limit is a screening signal, not a violation. Most MCLs
+are judged on a running annual average, lead and copper on the 90th percentile
+of a round of tap samples, and a coliform positive triggers repeat sampling.
+The state primacy agency decides violations, and state limits can be stricter.
+Secondary standards, and names the crosswalk cannot match to a federal standard
+with confidence, are left out.
+
 | Function | What it returns |
 |---|---|
 | `get_results()` | Results by system, state, analyte group or address, with filters for dates, detections, concentration and analyte |
 | `get_latest()`, `get_lead()`, `get_pfas()`, `get_coliform()`, `get_nitrate()`, `get_dbps()`, `get_arsenic()`, `get_manganese()`, `get_vocs()` | The latest results for one contaminant, nationwide |
+| `get_exceedances()` | Only results above a federal MCL or action level, and coliform or E. coli positives |
 | `get_systems()` | Water systems in a state; `limit=None` for all of them, or page with `offset` |
 | `get_state_sampling_points()`, `get_sampling_point_geocoding()` | Sampling points with a location |
 | `get_state_facilities()`, `get_facility_geocoding()` | Facilities with a location, where states publish them |

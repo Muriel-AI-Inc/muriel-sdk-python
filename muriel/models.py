@@ -44,6 +44,12 @@ class WaterQualityRecord(BaseModel):
     date_added_latest: Optional[str] = Field(
         None, description="Latest day the result can have been published (YYYY-MM-DD)"
     )
+    exceedance: Optional[Dict[str, Any]] = Field(
+        None,
+        description="On get_exceedances records only: the federal limit this result "
+        "exceeded. type ('mcl', 'action_level', 'coliform_positive', 'e_coli_positive'), "
+        "standard, basis, limit, limit_unit, limit_mgl, times_limit and acute.",
+    )
 
     class Config:
         extra = "allow"

@@ -458,6 +458,57 @@ def test_requests_say_they_come_from_this_package():
     assert ua.startswith(f"muriel-python/{muriel.__version__} python/"), ua
 
 
+
+def test_exceedances_go_to_their_route_with_their_filters():
+    import datetime
+    from muriel import get_exceedances
+    hit = {"pwsid": "TX1010013", "result_analyte_name": "E. COLI",
+           "exceedance": {"type": "e_coli_positive", "standard": "Escherichia coli (E. coli)"}}
+    NEXT["resp"] = _Resp(body={"records": [hit], "pagination": {"has_more": True,
+                                                                "next_cursor": "c1"}})
+    page = get_exceedances(state="tx", type=["e_coli", "MCL"], contaminant="E. coli",
+                           start_date=datetime.date(2026, 1, 1), added_since="2026-12-01",
+                           era="all", limit=50, api_key=KEY)
+    s = _last()
+    assert s["url"].endswith("/api/v1/records/exceedances")
+    p = s["params"]
+    assert p["state"] == "TX" and p["type"] == "e_coli,mcl" and p["contaminant"] == "E. coli"
+    assert p["start_date"] == "2026-01-01" and p["added_since"] == "2026-12-01"
+    assert p["era"] == "all" and p["limit"] == 50 and p["sort"] == "recent"
+    assert page[0]["exceedance"]["type"] == "e_coli_positive" and page.has_more
+    page.next()
+    assert _last()["params"]["cursor"] == "c1" and _last()["params"]["type"] == "e_coli,mcl"
+
+
+def test_exceedances_refuse_a_bad_type_state_or_era_locally():
+    from muriel import get_exceedances
+    for kw in ({"type": "smcl"}, {"state": "Texas"}, {"era": "old"}, {"start_date": "12/01/2026"},
+               {"sort": "none"}):
+        n = len(SENT)
+        try:
+            get_exceedances(api_key=KEY, **kw)
+        except MurielValidationError:
+            assert len(SENT) == n, kw   # nothing was sent
+        else:
+            raise AssertionError(f"accepted {kw}")
+
+
+def test_exceedances_are_newest_first_unless_asked():
+    from muriel import get_exceedances
+    get_exceedances(api_key=KEY)
+    assert _last()["params"]["sort"] == "recent"
+    get_exceedances(sort="oldest", api_key=KEY)
+    assert _last()["params"]["sort"] == "oldest"
+
+
+def test_records_model_has_exceedance():
+    from muriel.models import WaterQualityRecord
+    r = WaterQualityRecord(result_uuid="u", state="GA", pwsid="GA1", system_name="X",
+                           exceedance={"type": "mcl", "times_limit": 2.5})
+    assert r.exceedance["times_limit"] == 2.5
+    assert WaterQualityRecord(result_uuid="u", state="GA", pwsid="GA1",
+                              system_name="X").exceedance is None
+
 if __name__ == "__main__":
     import sys
     failed = 0
